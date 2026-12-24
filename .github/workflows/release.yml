@@ -67,6 +67,12 @@ jobs:
           file: deploy/Dockerfile
           platforms: linux/${{ matrix.arch }}
           labels: ${{ steps.meta.outputs.labels }}
+          # The runners have 4 cores and 16 GB, enough for 4 DuckDB jobs.
+          build-args: CARGO_BUILD_JOBS=4
+          # A tag can read the cache of main: after a manual run on main, a
+          # release of the same sources does not compile again.
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,scope=${{ matrix.arch }},mode=max,ignore-error=true
           load: true
           tags: herdlake:ci
       - name: Smoke test
@@ -88,6 +94,7 @@ jobs:
           file: deploy/Dockerfile
           platforms: linux/${{ matrix.arch }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: CARGO_BUILD_JOBS=4
           outputs: type=image,name=${{ needs.check.outputs.image }},push-by-digest=true,name-canonical=true,push=true
       - name: Save the digest
         if: needs.check.outputs.publish == 'true'
