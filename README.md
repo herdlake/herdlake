@@ -10,17 +10,17 @@ Herdlake is meant for a developer who deploys it for one application. The query 
 
 ## Quick start
 
-The quick start runs Herdlake, its PostgreSQL catalog and a demo writer that keeps changing 20 SQLite tenant databases, then queries all 20 tenants with one SQL statement. It needs Docker with Compose v2.17 or later (the compose file uses `dockerfile_inline`), about 10 GB of free disk for the build, and about 4 GB of free memory in the Docker VM while the image builds. The second query below needs a local `psql`; the first needs only `curl`.
+The quick start runs Herdlake, its PostgreSQL catalog and a demo writer that keeps changing 20 SQLite tenant databases, then queries all 20 tenants with one SQL statement. It needs Docker with Compose v2.17 or later (the compose file uses `dockerfile_inline`). The second query below needs a local `psql`; the first needs only `curl`.
 
 Run these commands:
 
 ```sh
 git clone https://github.com/herdlake/herdlake.git
 cd herdlake
-docker compose -f deploy/compose.yml --profile demo up -d --build
+docker compose -f deploy/compose.yml --profile demo up -d
 ```
 
-The first run builds the image `herdlake:local` from source, which takes about 19 to 41 minutes depending on the machine's load (see the timings below). Once the containers are up, ask for orders per tenant across all 20 tenant databases:
+The first run pulls the image `ghcr.io/herdlake/herdlake:0.1` (linux/amd64 and linux/arm64); nothing is compiled. To build it yourself, see [Build from source](#build-from-source). Once the containers are up, ask for orders per tenant across all 20 tenant databases:
 
 ```sh
 docker compose -f deploy/compose.yml exec herdlake herdlake query "SELECT _hl_tenant, count(*) AS orders, sum(amount_cents) AS cents FROM demo.orders GROUP BY _hl_tenant ORDER BY _hl_tenant"
@@ -37,19 +37,30 @@ The status page is at http://127.0.0.1:8080/status (any user name, password `dem
 
 ```sh
 docker compose -f deploy/compose.yml --profile demo down -v
-docker image rm herdlake:local herdlake-demo-writer:local
+docker image rm ghcr.io/herdlake/herdlake:0.1 herdlake-demo-writer:local
 ```
 
-Measured on the machine in [Benchmarks](#benchmarks) on 2026-12-21: with the image already built, the first cross-tenant query result over all 20 tenants came 130 s after `docker compose up` started (120 s of it was `up` itself, including pulling `postgres:18`). Building the image from source (`docker compose ... build`, base images already cached, default 2 compile jobs) took 2483 s, of which the cargo step was 2442 s, while the shared machine's load average was 54 to 140; an earlier build on the same machine at lower load took 1133 s.
+Measured on the machine in [Benchmarks](#benchmarks) on 2026-12-21: with the image already present, the first cross-tenant query result over all 20 tenants came 130 s after `docker compose up` started (120 s of it was `up` itself, including pulling `postgres:18`).
 
 Notes on the compose setup and the image:
 
 - **Ports.** Both ports are published on the host's loopback only: 8080 (HTTP: queries, `/healthz`, `/status`, `/metrics`) and 5433 (Postgres protocol). When a port is taken, set `HERDLAKE_HTTP_PORT` or `HERDLAKE_PG_PORT` before `up`. Remote BI tools need a TLS proxy in front (see [Security](#security)).
 - **Tokens and password.** The compose file has demo defaults marked `change-me`. Set `HERDLAKE_QUERY_TOKEN`, `HERDLAKE_ADMIN_TOKEN` and `HERDLAKE_PG_PASSWORD` in the environment or in a `.env` file next to `deploy/compose.yml` before exposing anything. That `.env` is excluded from the image build context. The password goes into a libpq connection string in single quotes, so it must not contain `'` or `\`.
-- **Build memory.** The build compiles the bundled DuckDB with 2 parallel jobs by default, which peaked at about 3.7 GB of memory in the Docker VM. One job per core ran an 8 GB Docker VM out of memory and the kernel killed unrelated containers. Raise the job count with `HERDLAKE_BUILD_JOBS` (compose) or `--build-arg CARGO_BUILD_JOBS=<n>` (plain `docker build -f deploy/Dockerfile -t herdlake:local .`) only when about 2.5 GB per job are free (`docker info --format '{{.MemTotal}}'` shows the VM's memory).
-- **Image.** `herdlake:local` is 473 MB as `docker images` shows it (115 MB compressed). 167 MB of that are the DuckDB extensions (ducklake, postgres, httpfs, parquet), which are installed at build time so the container never downloads anything at run time. It runs as a non-root user (uid 10001). Nothing is pushed to any registry.
+- **Image.** The image is 473 MB as `docker images` shows it (115 MB compressed). 167 MB of that are the DuckDB extensions (ducklake, postgres, httpfs, parquet), which are installed at build time so the container never downloads anything at run time. It runs as a non-root user (uid 10001). Releases are tagged with the full version (`0.1.0`), the minor version (`0.1`, the compose default) and `latest`; set `HERDLAKE_IMAGE` to use another one.
 - **Health check.** The image's `HEALTHCHECK` calls `/healthz` on port `HERDLAKE_HEALTH_PORT` (default 8080), which must be the port of `server.listen` inside the container. Set it when your configuration listens elsewhere, for example `docker run -e HERDLAKE_HEALTH_PORT=9000`.
 - **Your own sources.** The configuration is `deploy/demo/herdlake.toml`, mounted at `/etc/herdlake/herdlake.toml`. Edit it (or mount your own) to add real sources. Commands run inside the container (`docker compose ... exec herdlake herdlake <command>`) read it without `-c`.
+
+### Build from source
+
+`deploy/compose.build.yml` builds the image as `herdlake:local` instead of pulling it. The build needs about 10 GB of free disk and about 4 GB of free memory in the Docker VM:
+
+```sh
+docker compose -f deploy/compose.yml -f deploy/compose.build.yml --profile demo up -d --build
+```
+
+The build compiles the bundled DuckDB with 2 parallel jobs by default, which peaked at about 3.7 GB of memory in the Docker VM. One job per core ran an 8 GB Docker VM out of memory and the kernel killed unrelated containers. Raise the job count with `HERDLAKE_BUILD_JOBS` (compose) or `--build-arg CARGO_BUILD_JOBS=<n>` (plain `docker build -f deploy/Dockerfile -t herdlake:local .`) only when about 2.5 GB per job are free (`docker info --format '{{.MemTotal}}'` shows the VM's memory).
+
+Building the image from source (`docker compose ... build`, base images already cached, default 2 compile jobs) took 2483 s, of which the cargo step was 2442 s, while the shared machine's load average was 54 to 140; an earlier build on the same machine at lower load took 1133 s.
 
 ## How it works
 

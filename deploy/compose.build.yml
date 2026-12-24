@@ -1,0 +1,15 @@
+# Builds the herdlake image from source instead of pulling it:
+#
+#   docker compose -f deploy/compose.yml -f deploy/compose.build.yml --profile demo up -d --build
+#
+# The build compiles DuckDB with HERDLAKE_BUILD_JOBS parallel jobs
+# (default 2, about 2.5 GB of memory each at their peak); raise it only
+# when the Docker VM has the memory free (docker info shows MemTotal).
+services:
+  herdlake:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        CARGO_BUILD_JOBS: ${HERDLAKE_BUILD_JOBS:-2}
+    image: ${HERDLAKE_IMAGE:-herdlake:local}

@@ -1,7 +1,7 @@
 # Herdlake quick start: PostgreSQL holds the lake catalog, herdlake syncs
 # the sources into the lake and answers queries.
 #
-#   docker compose -f deploy/compose.yml --profile demo up -d --build
+#   docker compose -f deploy/compose.yml --profile demo up -d
 #   docker compose -f deploy/compose.yml exec herdlake herdlake query "SELECT count(DISTINCT _hl_tenant) FROM demo.orders"
 #
 # The demo profile adds a writer that keeps changing 20 SQLite tenant
@@ -11,15 +11,13 @@
 #
 # Change the tokens and the password before exposing anything: set
 # HERDLAKE_QUERY_TOKEN, HERDLAKE_ADMIN_TOKEN and HERDLAKE_PG_PASSWORD in the
-# environment or in a .env file next to this one (the image build never
+# environment or in a .env file next to this one (an image build never
 # sees that file). The password goes into a libpq connection string in
 # single quotes, so it must not contain ' or \.
 #
-# The image is built locally as herdlake:local and is not pushed anywhere.
-# The build compiles DuckDB with HERDLAKE_BUILD_JOBS parallel jobs
-# (default 2, about 2.5 GB of memory each at their peak); raise it only
-# when the Docker VM has the memory free (docker info shows MemTotal).
-# HERDLAKE_IMAGE and HERDLAKE_WRITER_IMAGE change the image names.
+# The image comes from ghcr.io/herdlake/herdlake (linux/amd64 and
+# linux/arm64). HERDLAKE_IMAGE and HERDLAKE_WRITER_IMAGE change the image
+# names. To build it from source instead, add deploy/compose.build.yml.
 name: herdlake-quickstart
 
 services:
@@ -39,12 +37,7 @@ services:
     restart: unless-stopped
 
   herdlake:
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile
-      args:
-        CARGO_BUILD_JOBS: ${HERDLAKE_BUILD_JOBS:-2}
-    image: ${HERDLAKE_IMAGE:-herdlake:local}
+    image: ${HERDLAKE_IMAGE:-ghcr.io/herdlake/herdlake:0.1}
     depends_on:
       postgres:
         condition: service_healthy

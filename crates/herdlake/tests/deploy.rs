@@ -38,8 +38,10 @@ const MIN_FREE_MEMORY: u64 = 4 * GIB;
 const MEMORY_PER_JOB: u64 = 5 * GIB / 2;
 const TENANT_QUERY: &str = "SELECT count(DISTINCT _hl_tenant) FROM demo.orders";
 
-fn compose_file() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/compose.yml")
+/// The quick start with the override that builds the image from source.
+fn compose_files() -> Vec<PathBuf> {
+    let deploy = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy");
+    vec![deploy.join("compose.yml"), deploy.join("compose.build.yml")]
 }
 
 fn free_port() -> u16 {
@@ -297,7 +299,7 @@ fn compose_quickstart_reaches_a_cross_tenant_query() {
     };
     eprintln!("building with {build_jobs} compile jobs");
     let mut compose = Compose {
-        files: vec![compose_file()],
+        files: compose_files(),
         http_port: free_port(),
         pg_port: free_port(),
         build_jobs,
