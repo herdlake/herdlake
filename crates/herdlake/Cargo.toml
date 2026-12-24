@@ -1,0 +1,38 @@
+[package]
+name = "herdlake"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "AGPL-3.0-only"
+description = "Syncs SQLite-family databases (SQLite, libSQL, Cloudflare D1) into a DuckLake lake"
+
+[[bin]]
+name = "herdlake"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+clap.workspace = true
+duckdb.workspace = true
+herdlake-core = { path = "../herdlake-core" }
+herdlake-ingest = { path = "../herdlake-ingest" }
+herdlake-lake = { path = "../herdlake-lake" }
+herdlake-server = { path = "../herdlake-server" }
+herdlake-query = { path = "../herdlake-query" }
+herdlake-sources = { path = "../herdlake-sources" }
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["signal"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+arrow-ipc.workspace = true
+duckdb.workspace = true
+herdlake-testkit = { path = "../herdlake-testkit" }
+postgres.workspace = true
+reqwest.workspace = true
+rusqlite.workspace = true
+tempfile.workspace = true

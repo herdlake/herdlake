@@ -1,0 +1,35 @@
+{
+  "name": "@herdlake/sdk",
+  "version": "0.1.0",
+  "description": "Push SQLite-family database changes to a Herdlake server",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test --test-concurrency=1 test/*.test.ts"
+  },
+  "peerDependencies": {
+    "@libsql/client": "*"
+  },
+  "peerDependenciesMeta": {
+    "@libsql/client": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@libsql/client": "^0.18.0",
+    "@types/node": "^26.6.12",
+    "esbuild": "^0.28.2",
+    "miniflare": "^5.20261216.0",
+    "typescript": "^7.1.2"
+  }
+}

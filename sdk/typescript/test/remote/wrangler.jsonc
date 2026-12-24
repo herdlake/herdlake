@@ -1,0 +1,21 @@
+// The fixture Worker (test/fixtures/worker.ts) on real Cloudflare, for
+// cloudflare_through_the_sdk_matches_the_lake in
+// crates/herdlake/tests/push_sdk.rs. The test copies this file, fills in the
+// D1 database id, the account id and an absolute "main", and deploys the
+// copy with wrangler's own login (the Cloudflare variables are removed from
+// wrangler's environment; the test's own D1 calls use the .env token).
+// HERDLAKE_URL comes from --var; HERDLAKE_TOKEN and TEST_SECRET are random
+// per run and set with `wrangler secret put`. Only DB_A is bound: the /d1/b routes are not used.
+{
+  "name": "herdlake-test-p3",
+  "main": "../fixtures/worker.ts",
+  "compatibility_date": "2026-12-01",
+  // The SDK detects reentrant exclusive sections with AsyncLocalStorage.
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "d1_databases": [
+    { "binding": "DB_A", "database_name": "herdlake-test-p3-a", "database_id": "DATABASE_ID" }
+  ],
+  "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "Room" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }]
+}

@@ -1,0 +1,89 @@
+# Herdlake quick start: PostgreSQL holds the lake catalog, herdlake syncs
+# the sources into the lake and answers queries.
+#
+#   docker compose -f deploy/compose.yml --profile demo up -d --build
+#   docker compose -f deploy/compose.yml exec herdlake herdlake query "SELECT count(DISTINCT _hl_tenant) FROM demo.orders"
+#
+# The demo profile adds a writer that keeps changing 20 SQLite tenant
+# databases, which herdlake polls. Without the profile herdlake runs the
+# configuration in deploy/demo/herdlake.toml with no data; edit it (or
+# mount your own) to add real sources.
+#
+# Change the tokens and the password before exposing anything: set
+# HERDLAKE_QUERY_TOKEN, HERDLAKE_ADMIN_TOKEN and HERDLAKE_PG_PASSWORD in the
+# environment or in a .env file next to this one (the image build never
+# sees that file). The password goes into a libpq connection string in
+# single quotes, so it must not contain ' or \.
+#
+# The image is built locally as herdlake:local and is not pushed anywhere.
+# The build compiles DuckDB with HERDLAKE_BUILD_JOBS parallel jobs
+# (default 2, about 2.5 GB of memory each at their peak); raise it only
+# when the Docker VM has the memory free (docker info shows MemTotal).
+# HERDLAKE_IMAGE and HERDLAKE_WRITER_IMAGE change the image names.
+name: herdlake-quickstart
+
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: herdlake
+      POSTGRES_PASSWORD: ${HERDLAKE_PG_PASSWORD:-herdlake-demo-password}
+      POSTGRES_DB: herdlake
+    volumes:
+      - catalog:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U herdlake -d herdlake"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  herdlake:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        CARGO_BUILD_JOBS: ${HERDLAKE_BUILD_JOBS:-2}
+    image: ${HERDLAKE_IMAGE:-herdlake:local}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      HERDLAKE_PG_PASSWORD: ${HERDLAKE_PG_PASSWORD:-herdlake-demo-password}
+      HERDLAKE_QUERY_TOKEN: ${HERDLAKE_QUERY_TOKEN:-demo-query-token-change-me}
+      HERDLAKE_ADMIN_TOKEN: ${HERDLAKE_ADMIN_TOKEN:-demo-admin-token-change-me}
+    volumes:
+      - ./demo/herdlake.toml:/etc/herdlake/herdlake.toml:ro
+      - lake:/var/lib/herdlake/lake
+      - demo:/var/lib/herdlake/demo
+    ports:
+      # HTTP (queries, /healthz, /status) and the Postgres protocol, on the
+      # host's loopback only.
+      - "127.0.0.1:${HERDLAKE_HTTP_PORT:-8080}:8080"
+      - "127.0.0.1:${HERDLAKE_PG_PORT:-5433}:5433"
+    restart: unless-stopped
+
+  demo-writer:
+    profiles: [demo]
+    build:
+      context: ./demo
+      dockerfile_inline: |
+        FROM alpine:3.22
+        RUN apk add --no-cache sqlite \
+            && addgroup -g 10001 herdlake \
+            && adduser -D -H -u 10001 -G herdlake herdlake \
+            && mkdir /demo && chown herdlake:herdlake /demo
+        USER herdlake
+    image: ${HERDLAKE_WRITER_IMAGE:-herdlake-demo-writer:local}
+    depends_on:
+      - herdlake
+    volumes:
+      - ./demo/writer.sh:/writer.sh:ro
+      - demo:/demo
+    command: ["sh", "/writer.sh"]
+    restart: unless-stopped
+
+volumes:
+  catalog:
+  lake:
+  demo:

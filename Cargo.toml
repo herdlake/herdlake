@@ -1,0 +1,43 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "validation"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.97"
+
+[workspace.dependencies]
+anyhow = "1"
+arrow-array = { version = "=60.2.0", features = ["chrono-tz"] }
+arrow-ipc = "=60.2.0"
+axum = "0.8"
+base64 = "0.22"
+clap = { version = "4", features = ["derive"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+duckdb = { version = "=1.20001.0", features = ["bundled", "json", "bundled-icu"] }
+iceberg = "0.11"
+iceberg-storage-opendal = { version = "0.11", default-features = false, features = ["opendal-s3"] }
+opendal = { version = "0.58", features = ["services-s3"] }
+postgres = "0.19"
+reqwest = { version = "0.13", features = ["blocking", "json", "query"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time", "sync"] }
+toml = "1"
+tower = { version = "0.5", features = ["util"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+uuid = { version = "1", features = ["v4"] }
+
+# DuckDB is unusable for measurements without optimization.
+[profile.dev.package."*"]
+opt-level = 2
+
+# Debug info makes the bundled build define DEBUG, whose allocator checks
+# abort when release-built extensions are loaded.
+[profile.dev.package.libduckdb-sys]
+debug = false
+opt-level = 3

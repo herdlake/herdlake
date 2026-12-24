@@ -1,0 +1,37 @@
+[package]
+name = "herdlake-lake"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "AGPL-3.0-only"
+description = "DuckLake access, table layout and registry for Herdlake"
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+duckdb.workspace = true
+herdlake-core = { path = "../herdlake-core" }
+hmac = "0.13"
+iceberg.workspace = true
+iceberg-storage-opendal.workspace = true
+opendal.workspace = true
+postgres = { workspace = true, features = ["with-chrono-0_4"] }
+reqwest.workspace = true
+rustls = "0.23.49"
+rustls-native-certs = "0.8.5"
+serde_json.workspace = true
+sha2 = "0.11"
+tokio.workspace = true
+tokio-postgres-rustls = "0.14.0"
+tracing.workspace = true
+uuid.workspace = true
+
+[features]
+# Hooks that let tests simulate crashes and races and shorten the orphan
+# age. Not for production builds.
+test-hooks = []
+
+[dev-dependencies]
+herdlake-lake = { path = ".", features = ["test-hooks"] }
+herdlake-testkit = { path = "../herdlake-testkit" }
+tempfile.workspace = true

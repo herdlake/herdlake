@@ -1,0 +1,43 @@
+[package]
+name = "herdlake-query"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "AGPL-3.0-only"
+description = "Read-only SQL over the Herdlake lake, merged with changes not committed yet"
+
+[dependencies]
+anyhow.workspace = true
+# Named time zones (DuckDB labels TIMESTAMPTZ columns with the session's)
+# for the text form of timestamps.
+arrow-array.workspace = true
+arrow-ipc.workspace = true
+async-trait = "0.1"
+base64.workspace = true
+bytes = "1"
+chrono.workspace = true
+duckdb.workspace = true
+futures = "0.3"
+herdlake-core = { path = "../herdlake-core" }
+herdlake-ingest = { path = "../herdlake-ingest" }
+herdlake-lake = { path = "../herdlake-lake" }
+# The Postgres wire protocol; SCRAM needs a crypto backend, aws-lc-rs is
+# the one rustls already uses here.
+pgwire = { version = "=0.43.0", default-features = false, features = ["server-api-aws-lc-rs"] }
+serde_json.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["net", "io-util"] }
+tracing.workspace = true
+
+[features]
+# Hooks for this crate's own tests; never enable it elsewhere.
+test-hooks = []
+
+[dev-dependencies]
+chrono.workspace = true
+futures = "0.3"
+herdlake-query = { path = ".", features = ["test-hooks"] }
+herdlake-testkit = { path = "../herdlake-testkit" }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["net"] }
+tokio-postgres = { version = "0.7", features = ["with-chrono-0_4"] }

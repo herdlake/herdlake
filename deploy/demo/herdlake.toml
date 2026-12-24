@@ -1,0 +1,26 @@
+# Configuration of the compose quick start (deploy/compose.yml).
+# The ${...} values come from the environment compose gives the container.
+
+[lake]
+# The catalog in the postgres service, as a libpq key=value string. The
+# password is substituted as it is inside the single quotes, so it must not
+# contain ' or \.
+catalog = "postgres:host=postgres port=5432 dbname=herdlake user=herdlake password='${HERDLAKE_PG_PASSWORD}'"
+data_path = "/var/lib/herdlake/lake/"
+
+[server]
+# Inside the container; compose publishes both ports on the host's loopback.
+listen = "0.0.0.0:8080"
+pg_listen = "0.0.0.0:5433"
+query_token = "${HERDLAKE_QUERY_TOKEN}"
+admin_token = "${HERDLAKE_ADMIN_TOKEN}"
+
+# The demo profile's writer keeps 20 SQLite tenant databases busy in the
+# shared demo volume. Each database is one tenant, named after its file.
+[[source]]
+name = "demo"
+kind = "sqlite"
+path = "/var/lib/herdlake/demo"
+match = "*"
+auto_install = true
+discover_interval_s = 5

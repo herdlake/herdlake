@@ -1,0 +1,57 @@
+{
+  "requests": [
+    {
+      "v": 1,
+      "source": "app",
+      "db": "tenant-42",
+      "tenant": "acme",
+      "kind": "d1",
+      "wake": true,
+      "result": {
+        "job": "9f2c-17",
+        "results": [
+          { "columns": ["seq", "payload"], "rows": [[3, "{\"a\":1}"], [4, null]] },
+          { "columns": [], "rows": [] },
+          { "columns": ["ratio"], "rows": [[2.5]] }
+        ]
+      }
+    },
+    {
+      "v": 1,
+      "source": "app",
+      "db": "tenant-42",
+      "kind": "d1",
+      "wake": false,
+      "result": { "job": "9f2c-18", "error": "no such table: _herdlake_changes" }
+    },
+    {
+      "v": 1,
+      "source": "objects",
+      "db": "0123456789abcdef",
+      "kind": "do",
+      "wake": false,
+      "op": "pause"
+    },
+    {
+      "v": 1,
+      "source": "objects",
+      "db": "0123456789abcdef",
+      "kind": "do",
+      "wake": true,
+      "op": "resume"
+    },
+    {
+      "v": 1,
+      "source": "app",
+      "db": "tenant-42",
+      "kind": "libsql",
+      "wake": false,
+      "op": "uninstall"
+    }
+  ],
+  "replies": [
+    { "job": { "id": "9f2c-18", "statements": ["SELECT 1", "SELECT seq FROM _herdlake_changes"] } },
+    { "idle": true },
+    { "ok": true }
+  ]
+}

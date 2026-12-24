@@ -1,0 +1,18 @@
+# Only the Rust workspace goes into the image build (the Dockerfile copies
+# Cargo.toml, Cargo.lock, crates and validation). Everything else stays out
+# of the build context, above all secrets such as a .env next to compose.yml.
+.env
+**/.env
+**/.env.*
+target
+.git
+.tmp
+**/node_modules
+sdk
+scripts
+deploy
+validation/cloud
+**/*.db
+**/*.db-journal
+**/*.db-wal
+**/*.db-shm

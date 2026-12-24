@@ -1,0 +1,22 @@
+[package]
+name = "herdlake-server"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "AGPL-3.0-only"
+description = "HTTP server of Herdlake: push ingest for the SDKs, queries, status and health checks"
+
+[dependencies]
+axum.workspace = true
+base64.workspace = true
+herdlake-core = { path = "../herdlake-core" }
+herdlake-ingest = { path = "../herdlake-ingest" }
+herdlake-query = { path = "../herdlake-query" }
+herdlake-sources = { path = "../herdlake-sources" }
+serde_json.workspace = true
+tokio = { workspace = true, features = ["net", "rt"] }
+tracing.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+tower.workspace = true

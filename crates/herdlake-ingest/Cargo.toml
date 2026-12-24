@@ -1,0 +1,32 @@
+[package]
+name = "herdlake-ingest"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "AGPL-3.0-only"
+description = "Buffering, segmented commits and folding of captured changes into the Herdlake lake"
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+duckdb.workspace = true
+herdlake-core = { path = "../herdlake-core" }
+herdlake-lake = { path = "../herdlake-lake" }
+herdlake-sources = { path = "../herdlake-sources" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[features]
+# Hooks for this crate's own tests; never enable it elsewhere.
+test-hooks = []
+
+[dev-dependencies]
+herdlake-ingest = { path = ".", features = ["test-hooks"] }
+postgres.workspace = true
+herdlake-testkit = { path = "../herdlake-testkit" }
+rusqlite.workspace = true
+tempfile.workspace = true
+tokio.workspace = true

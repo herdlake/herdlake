@@ -1,0 +1,9 @@
+{
+  "name": "herdlake-test-v4",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "d1_databases": [{ "binding": "DB", "database_name": "herdlake-test-v4", "database_id": "d8a0e930-66f5-439a-a230-2b7d05fc1a8a" }],
+  "durable_objects": { "bindings": [{ "name": "OBJ", "class_name": "TestObject" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TestObject"] }]
+}
