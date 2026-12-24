@@ -156,8 +156,10 @@ fn status_reports_what_the_operator_needs() {
             && v["memory"]["instances"]["maintenance"].is_object()
     });
     assert_eq!(report["starting"], false);
+    assert_eq!(report["mode"], "sync");
     for key in [
         "generated_at",
+        "mode",
         "sources",
         "buffer",
         "commits",
@@ -168,7 +170,7 @@ fn status_reports_what_the_operator_needs() {
     ] {
         assert!(report.get(key).is_some(), "no {key} in {report}");
     }
-    assert_eq!(report.as_object().unwrap().len(), 9, "{report}");
+    assert_eq!(report.as_object().unwrap().len(), 10, "{report}");
     // Every DuckDB instance serve keeps open, with its limit (the lake's
     // default 1 GB, the query engine's 2 GB).
     let memory = &report["memory"];

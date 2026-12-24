@@ -183,7 +183,11 @@ pub fn render_html(report: &Value) -> String {
             scalar(at)
         );
     }
-    if top.get("starting") == Some(&Value::Bool(true)) {
+    if top.get("mode").and_then(Value::as_str) == Some("query-only") {
+        out.push_str(
+            "<div class=\"warn\">Syncing is stopped: queries see the lake as the last run left it.</div>",
+        );
+    } else if top.get("starting") == Some(&Value::Bool(true)) {
         out.push_str(
             "<div class=\"warn\">Sync is starting: queries see the lake as the last run left it.</div>",
         );
@@ -212,7 +216,8 @@ pub fn render_html(report: &Value) -> String {
     let rest = top
         .keys()
         .filter(|k| {
-            !matches!(k.as_str(), "generated_at" | "starting") && !SECTIONS.contains(&k.as_str())
+            !matches!(k.as_str(), "generated_at" | "mode" | "starting")
+                && !SECTIONS.contains(&k.as_str())
         })
         .map(String::as_str);
     for key in SECTIONS.iter().copied().chain(rest) {
@@ -331,5 +336,14 @@ mod tests {
         let sources = html.find("<h2>Sources</h2>").unwrap();
         assert!(warn < sources, "{html}");
         assert!(html.contains("app: no fallback"), "{html}");
+    }
+
+    #[test]
+    fn query_only_says_syncing_is_stopped() {
+        let html =
+            render_html(&json!({ "generated_at": "t", "mode": "query-only", "starting": true }));
+        assert!(html.contains("Syncing is stopped"), "{html}");
+        assert!(!html.contains("Sync is starting"), "{html}");
+        assert!(!html.contains("<h2>Mode</h2>"), "{html}");
     }
 }

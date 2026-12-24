@@ -2,7 +2,8 @@
 //! sources take jobs and send results back, `POST /v1/query` for SQL over
 //! the lake, `GET /healthz`, and with an admin token the status page
 //! (`GET /status`), `GET /v1/status`, `GET /metrics` and
-//! `POST /v1/admin/publish`.
+//! `POST /v1/admin/publish`. While syncing is stopped
+//! ([`ServerState::syncing_stopped`]) only queries and the status work.
 
 mod auth;
 mod ingest;
@@ -43,6 +44,10 @@ pub struct ServerState {
     /// Runs `/v1/admin/publish`; `None` without publishing, which answers
     /// 404.
     pub publish: Option<Arc<dyn PublishTrigger>>,
+    /// Set while syncing is stopped (`serve --query-only`): push requests
+    /// answer 503 with `retry_at_ms` this far ahead, so the SDKs come back
+    /// then, and `/v1/admin/publish` answers 409.
+    pub syncing_stopped: Option<Duration>,
 }
 
 pub fn router(state: ServerState) -> Router {

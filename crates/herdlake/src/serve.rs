@@ -5,6 +5,10 @@
 //! an `[iceberg]` section a thread publishes the lake every
 //! `iceberg.interval_s`. With an admin token it serves the status page,
 //! `/v1/status` and `/metrics` ([`crate::status`]).
+//!
+//! `serve --query-only` serves the same over the lake as it is and syncs
+//! nothing: no source is read, push requests answer 503 with when to come
+//! back, nothing is committed or published.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -41,6 +45,13 @@ const SERVER_THREADS: usize = 2;
 /// Longest wait for a server to finish its requests at shutdown. The hubs
 /// are closed first, so held requests end at once.
 const SERVER_STOP: Duration = Duration::from_secs(10);
+
+/// With `--query-only`: how long push requests are told to wait.
+const QUERY_ONLY_RETRY: Duration = Duration::from_secs(6 * 3600);
+
+/// What a query answers with `--query-only` on a lake that cannot be
+/// read, as before its first sync.
+const NO_TABLES: &str = "the lake has no tables yet";
 
 enum Stop {
     Signal(&'static str),
@@ -121,7 +132,10 @@ impl Server {
 /// [`Queries::stop`] cancels the running queries and refuses new ones, so
 /// the servers drain at once instead of after `query.timeout_s`.
 struct Queries {
-    engine: Arc<QueryEngine>,
+    /// `None` with `--query-only` on a lake that cannot be read: every
+    /// query fails with [`NO_TABLES`].
+    engine: Option<Arc<QueryEngine>>,
+    max_sql_bytes: usize,
     /// Says when the data of a result was read.
     probe: IngestProbe,
     running: Mutex<(bool, u64, HashMap<u64, CancelToken>)>,
@@ -166,7 +180,11 @@ impl Queries {
         // Taken before the query sees the lake: a read settles only once
         // its changes are committed, so the query sees at least as much.
         let read = self.probe.read_times();
-        let out = self.engine.run(sql, cancel).map(|mut r| {
+        let out = match &self.engine {
+            Some(engine) => engine.run(sql, cancel),
+            None => Err(QueryError::Failed(NO_TABLES.to_owned())),
+        };
+        let out = out.map(|mut r| {
             if !r.sources.is_empty() {
                 r.as_of = Some(AsOf::new(read.of(&r.sources)));
             }
@@ -200,7 +218,10 @@ impl QueryLoad for Queries {
     }
 
     fn duckdb_memory(&self) -> Option<Vec<(String, i64)>> {
-        self.engine.memory().and_then(Result::ok)
+        self.engine
+            .as_ref()
+            .and_then(|e| e.memory())
+            .and_then(Result::ok)
     }
 }
 
@@ -220,7 +241,7 @@ impl QueryService for Queries {
     }
 
     fn max_sql_bytes(&self) -> usize {
-        self.engine.max_sql_bytes()
+        self.max_sql_bytes
     }
 }
 
@@ -233,12 +254,17 @@ fn open_query(
     config: &Config,
 ) -> Result<Arc<Queries>> {
     let engine = QueryEngine::open_prepared(prepared, &config.lake, &config.query, buffer)?;
-    Ok(Arc::new(Queries {
-        engine: Arc::new(engine),
+    Ok(new_queries(Some(engine), probe, config))
+}
+
+fn new_queries(engine: Option<QueryEngine>, probe: IngestProbe, config: &Config) -> Arc<Queries> {
+    Arc::new(Queries {
+        engine: engine.map(Arc::new),
+        max_sql_bytes: config.query.max_sql_bytes,
         probe,
         running: Mutex::new((false, 0, HashMap::new())),
         counters: QueryCounters::default(),
-    }))
+    })
 }
 
 /// What the servers need of the ingest, before it runs.
@@ -248,6 +274,8 @@ struct Parts {
     probe: IngestProbe,
     publish: Arc<OnceLock<PublishStatsReader>>,
     trigger: Arc<OnceLock<PublishHandle>>,
+    /// `--query-only`: nothing syncs.
+    query_only: bool,
 }
 
 /// The publisher as the HTTP server sees it, set once it runs.
@@ -282,6 +310,7 @@ fn start_http(
             config,
             query.clone().map(|q| q as Arc<dyn QueryLoad>),
             parts.publish.clone(),
+            parts.query_only,
         )) as Arc<dyn StatusService>
     });
     let buffer = parts.buffer.clone();
@@ -301,6 +330,7 @@ fn start_http(
             .iceberg
             .as_ref()
             .map(|_| Arc::new(Trigger(parts.trigger.clone())) as Arc<dyn PublishTrigger>),
+        syncing_stopped: parts.query_only.then_some(QUERY_ONLY_RETRY),
     };
     let (stop, stopped) = oneshot::channel::<()>();
     let serving = herdlake_server::serve(listener, router(state), async {
@@ -417,13 +447,14 @@ fn watch_signals(rt: &Runtime, events: mpsc::Sender<Event>) -> Result<()> {
 }
 
 /// Takes the writer lock and, at the same time, opens the query engine over
-/// the lake as the last run left it. The engine is `None` when queries are
-/// off or the lake cannot be read yet, as before its first start.
+/// the lake as the last run left it. The engine is `Ok(None)` when queries
+/// are off, and why it failed when the lake cannot be read (yet, as before
+/// its first start, or at all).
 fn open_first(
     config: &Config,
     buffer: Arc<Buffer>,
     probe: IngestProbe,
-) -> Result<(LockGuard, Option<Arc<Queries>>)> {
+) -> Result<(LockGuard, Result<Option<Arc<Queries>>>)> {
     std::thread::scope(|s| {
         let guard = s.spawn(|| lock(&config.lake.catalog, &config.workspace_id));
         // Prepared before anything opens the lake: it checks the extension
@@ -443,22 +474,19 @@ fn open_first(
         let guard = guard
             .join()
             .unwrap_or_else(|_| Err(anyhow!("taking the writer lock panicked")))?;
-        let queries = match queries? {
-            Some(Ok(q)) => Some(q),
-            Some(Err(e)) => {
-                debug!("queries wait for the ingest: {e:#}");
-                None
-            }
-            None => None,
-        };
-        Ok((guard, queries))
+        Ok((guard, queries?.transpose()))
     })
 }
 
 /// Runs until a signal or a fatal error; with `until_caught_up` (the
 /// longest run) also until the ingest caught up, see
-/// [`IngestHandle::behind`]. Every way ends with the same stop.
-pub fn serve(config: &ConfigSource, until_caught_up: Option<Duration>) -> Result<()> {
+/// [`IngestHandle::behind`]. Every way ends with the same stop. With
+/// `query_only` see [`serve_query_only`].
+pub fn serve(
+    config: &ConfigSource,
+    until_caught_up: Option<Duration>,
+    query_only: bool,
+) -> Result<()> {
     let began = Instant::now();
     let since = chrono::Utc::now();
     let mut config = herdlake_core::load_config(config)?;
@@ -476,8 +504,16 @@ pub fn serve(config: &ConfigSource, until_caught_up: Option<Duration>) -> Result
         probe: prepared.probe(),
         publish: Arc::default(),
         trigger: Arc::default(),
+        query_only,
     };
-    let (guard, queries) = open_first(&config, parts.buffer.clone(), parts.probe.clone())?;
+    let (guard, opened) = open_first(&config, parts.buffer.clone(), parts.probe.clone())?;
+    if query_only {
+        return serve_query_only(&config, &parts, guard, opened);
+    }
+    let queries = opened.unwrap_or_else(|e| {
+        debug!("queries wait for the ingest: {e:#}");
+        None
+    });
 
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(SERVER_THREADS)
@@ -619,5 +655,64 @@ pub fn serve(config: &ConfigSource, until_caught_up: Option<Duration>) -> Result
             Err(NotCaughtUp(behind).into())
         }
         _ => done,
+    }
+}
+
+/// `serve --query-only`: the servers over the lake as it is, until a
+/// signal or a server fails. The ingest and the publisher never start; the
+/// writer lock is held all the same, so it never runs beside a syncing
+/// `serve`. A new lake (no DuckLake catalog yet) is not created: its
+/// queries fail with [`NO_TABLES`]. Any other failure to open the lake ends
+/// the run with its cause (exit code 1): nothing in this mode would open it
+/// later, and the next start (the next query wakes one) tries again, where
+/// answering [`NO_TABLES`] would hide data that is there.
+fn serve_query_only(
+    config: &Config,
+    parts: &Parts,
+    guard: LockGuard,
+    opened: Result<Option<Arc<Queries>>>,
+) -> Result<()> {
+    let queries = match opened {
+        Ok(q) => q,
+        Err(e) => {
+            let exists = herdlake_lake::lake_exists(&config.lake.catalog)
+                .context("checking whether the lake exists")?;
+            if exists {
+                return Err(e.context("opening the query engine over the lake"));
+            }
+            warn!("the lake has no catalog yet: queries answer \"{NO_TABLES}\" ({e:#})");
+            Some(new_queries(None, parts.probe.clone(), config))
+        }
+    };
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(SERVER_THREADS)
+        .enable_all()
+        .thread_name("herdlake-serve")
+        .build()
+        .context("starting the server runtime")?;
+    let (events, inbox) = mpsc::channel();
+    watch_signals(&rt, events.clone())?;
+    let front = Front::start(&rt, config, parts, queries, &events)?;
+    info!("herdlake is serving queries only: syncing is stopped");
+    let stop = loop {
+        match inbox.recv() {
+            Ok(Event::Signal(s)) => break Stop::Signal(s),
+            Ok(Event::ServerEnded(why)) => break Stop::Fatal(why),
+            Ok(Event::Started(_)) => {}
+            Err(_) => break Stop::Fatal("the server runtime ended".to_owned()),
+        }
+    };
+    if let Stop::Signal(s) = &stop {
+        info!(signal = s, "shutting down");
+    }
+    for e in &parts.endpoints {
+        e.hub.close();
+    }
+    front.stop(&rt);
+    rt.shutdown_timeout(Duration::from_secs(1));
+    drop(guard);
+    match stop {
+        Stop::Fatal(f) => bail!("{f}"),
+        _ => Ok(()),
     }
 }

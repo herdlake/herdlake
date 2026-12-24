@@ -1,9 +1,10 @@
-//! `POST /v1/ingest`. The checks run in a fixed order: token, body,
-//! source and kind, names, buffer; then the hub of the source takes the
-//! request. Replies never echo the request body, and the token is never
-//! logged.
+//! `POST /v1/ingest`. The checks run in a fixed order: token, whether
+//! syncing is stopped, body, source and kind, names, buffer; then the hub
+//! of the source takes the request. Replies never echo the request body,
+//! and the token is never logged.
 
 use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::Json;
 use axum::body::{Body, to_bytes};
@@ -34,6 +35,20 @@ fn unauthorized() -> Response {
 
 fn bad_request(message: &str) -> Response {
     error(StatusCode::BAD_REQUEST, message)
+}
+
+/// 503 with when to come back, in Unix ms: the SDK keeps its cursor and
+/// waits until then instead of retrying at once.
+fn syncing_stopped(after: Duration) -> Response {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    let at = u64::try_from((now + after).as_millis()).unwrap_or(u64::MAX);
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({ "error": "syncing is stopped", "retry_at_ms": at })),
+    )
+        .into_response()
 }
 
 fn too_large() -> Response {
@@ -91,6 +106,9 @@ pub(crate) async fn ingest(
         .any(|e| state.auth.push_allowed(token, &e.source))
     {
         return unauthorized();
+    }
+    if let Some(after) = state.syncing_stopped {
+        return syncing_stopped(after);
     }
 
     // 2. The body.

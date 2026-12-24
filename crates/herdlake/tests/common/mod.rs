@@ -150,11 +150,17 @@ pub struct Serve {
 
 impl Serve {
     pub fn start(config: &Path, log: &Path, env: &[(&str, &str)]) -> Self {
+        Self::start_args(config, log, &[], env)
+    }
+
+    /// `serve -c <config> <args>`.
+    pub fn start_args(config: &Path, log: &Path, args: &[&str], env: &[(&str, &str)]) -> Self {
         let out = File::options().create(true).append(true).open(log).unwrap();
         let mut cmd = Command::new(bin());
         cmd.arg("serve")
             .arg("-c")
             .arg(config)
+            .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(out);

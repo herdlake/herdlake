@@ -929,8 +929,9 @@ impl IngestHandle {
 
     /// What keeps the ingest from being caught up since `since`, one line
     /// each, such as `files/db03 (snapshotting)`; empty once it is. Caught
-    /// up: every polled source finished a listing; every database being
-    /// synced (pending, snapshotting, live or in error) is live and, for
+    /// up: every polled source finished a listing since its scheduling loop
+    /// last (re)started; every database being synced (pending,
+    /// snapshotting, live or in error) is live and, for
     /// polled sources, had a read started at or after `since` committed
     /// (see [`crate::DbStats::read_at`]); no snapshot is requested, running or
     /// waiting for its swap; and nothing is buffered. Push sources take
@@ -952,19 +953,7 @@ impl IngestHandle {
             out.push("changes not committed yet".to_owned());
         }
         for (source, stats) in self.stats() {
-            if !stats.push && stats.discoveries == 0 {
-                out.push(format!("{source} (not listed yet)"));
-            }
-            for (db, d) in &stats.dbs {
-                let why = match d.status {
-                    Status::NotInstalled | Status::Deleted | Status::Purging => continue,
-                    Status::Live if stats.push => continue,
-                    Status::Live if d.read_at.is_some_and(|t| t >= since) => continue,
-                    Status::Live => "not read since the start",
-                    other => other.as_str(),
-                };
-                out.push(format!("{source}/{db} ({why})"));
-            }
+            source_behind(&source, &stats, since, &mut out);
         }
         out
     }
@@ -1952,4 +1941,55 @@ impl Background {
 
 fn is_conflict_text(e: &str) -> bool {
     e.to_ascii_lowercase().contains("conflict")
+}
+
+/// The part of [`IngestHandle::behind`] for one source. A polled source
+/// counts as listed only while its current scheduling loop has listed its
+/// databases: after a panic the loop starts again with nothing listed.
+fn source_behind(source: &str, stats: &SourceStats, since: DateTime<Utc>, out: &mut Vec<String>) {
+    if !stats.push && !stats.listed {
+        out.push(format!("{source} (not listed yet)"));
+    }
+    for (db, d) in &stats.dbs {
+        let why = match d.status {
+            Status::NotInstalled | Status::Deleted | Status::Purging => continue,
+            Status::Live if stats.push => continue,
+            Status::Live if d.read_at.is_some_and(|t| t >= since) => continue,
+            Status::Live => "not read since the start",
+            other => other.as_str(),
+        };
+        out.push(format!("{source}/{db} ({why})"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_polled_source_restarted_after_a_panic_is_behind_until_it_lists_again() {
+        let since = Utc::now();
+        let behind = |stats: &SourceStats| {
+            let mut out = Vec::new();
+            source_behind("files", stats, since, &mut out);
+            out
+        };
+        let mut stats = SourceStats::default();
+        assert_eq!(behind(&stats), ["files (not listed yet)"]);
+        stats.discoveries = 1;
+        stats.listed = true;
+        assert!(behind(&stats).is_empty());
+        stats.forget_after_panic();
+        assert_eq!(stats.discoveries, 1);
+        assert_eq!(behind(&stats), ["files (not listed yet)"]);
+        stats.discoveries = 2;
+        stats.listed = true;
+        assert!(behind(&stats).is_empty());
+        // A push source is read when its SDKs say so: never "not listed".
+        let push = SourceStats {
+            push: true,
+            ..SourceStats::default()
+        };
+        assert!(behind(&push).is_empty());
+    }
 }

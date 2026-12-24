@@ -70,6 +70,9 @@ pub trait QueryLoad: Send + Sync {
 #[derive(Debug, Clone, Serialize)]
 pub struct StatusReport {
     pub generated_at: String,
+    /// `sync`, or `query-only` (`serve --query-only`: nothing is read,
+    /// committed or published).
+    pub mode: &'static str,
     /// The sources are not synced yet: `serve` answers queries, from what
     /// the lake had, before its ingest has started.
     pub starting: bool,
@@ -120,7 +123,9 @@ pub struct SourceReport {
     pub mode: &'static str,
     /// Databases by status, every status listed.
     pub dbs: BTreeMap<&'static str, u64>,
-    pub dbs_total: u64,
+    /// Null until the source has listed its databases, in this process and
+    /// since its scheduling loop last restarted.
+    pub dbs_total: Option<u64>,
     /// The poll period the source can keep (see the pacer); `None` when
     /// it cannot poll at all.
     pub poll_period_s: Option<f64>,
@@ -281,6 +286,7 @@ pub struct LiveStatus {
     /// Set once the ingest runs and the publisher with it.
     publish: Arc<OnceLock<PublishStatsReader>>,
     registry: StatusRegistry,
+    query_only: bool,
 }
 
 impl LiveStatus {
@@ -289,6 +295,7 @@ impl LiveStatus {
         config: &Config,
         queries: Option<Arc<dyn QueryLoad>>,
         publish: Arc<OnceLock<PublishStatsReader>>,
+        query_only: bool,
     ) -> Self {
         Self {
             probe,
@@ -296,6 +303,7 @@ impl LiveStatus {
             queries,
             publish,
             registry: StatusRegistry::new(config),
+            query_only,
         }
     }
 
@@ -365,6 +373,11 @@ impl LiveStatus {
 
         StatusReport {
             generated_at: rfc3339(Utc::now()),
+            mode: if self.query_only {
+                "query-only"
+            } else {
+                "sync"
+            },
             starting: !self.probe.started(),
             sources,
             buffer,
@@ -963,7 +976,7 @@ fn source_report(
         kind: kind_name(s.kind),
         mode,
         dbs: status_counts(st),
-        dbs_total: st.dbs.len() as u64,
+        dbs_total: st.listed.then_some(st.dbs.len() as u64),
         poll_period_s,
         paused: st.paused,
         push: st.push,
@@ -1515,6 +1528,30 @@ mod tests {
         assert_eq!(p.not_installed.total, 153);
         assert_eq!(p.not_installed.items.len(), 100);
         assert_eq!(names(&p.deleted), ["gone"]);
+    }
+
+    #[test]
+    fn the_database_count_is_absent_until_the_first_listing() {
+        let section: herdlake_core::config::SourceSection = serde_json::from_value(
+            serde_json::json!({ "name": "app", "kind": "sqlite", "path": "/nowhere" }),
+        )
+        .expect("section");
+        let count = |st: &herdlake_ingest::SourceStats| {
+            serde_json::to_value(super::source_report(&section, st, None)).expect("json")
+                ["dbs_total"]
+                .clone()
+        };
+        let mut st = herdlake_ingest::SourceStats::default();
+        assert_eq!(count(&st), serde_json::Value::Null);
+        st.discoveries = 1;
+        st.listed = true;
+        assert_eq!(count(&st), serde_json::json!(0));
+        // Listed before, then its loop restarted after a panic: no count until it lists again.
+        st.forget_after_panic();
+        assert_eq!(st.discoveries, 1);
+        assert_eq!(count(&st), serde_json::Value::Null);
+        st.listed = true;
+        assert_eq!(count(&st), serde_json::json!(0));
     }
 
     #[test]

@@ -1,7 +1,8 @@
 //! `POST /v1/admin/publish`: starts a publish pass now. It needs the admin
 //! token and answers 202 with whether a pass was started (`false` when one
 //! is already running), 404 without an admin token or without publishing,
-//! and 503 while the publisher is not running yet.
+//! 409 while syncing is stopped and 503 while the publisher is not running
+//! yet.
 
 use std::sync::Arc;
 
@@ -38,6 +39,9 @@ pub(crate) async fn publish_now(
     let Some(publisher) = &state.publish else {
         return error(StatusCode::NOT_FOUND, "publishing is off");
     };
+    if state.syncing_stopped.is_some() {
+        return error(StatusCode::CONFLICT, "syncing is stopped");
+    }
     match publisher.trigger() {
         Some(started) => {
             (StatusCode::ACCEPTED, Json(json!({ "started": started }))).into_response()

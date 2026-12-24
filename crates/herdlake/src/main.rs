@@ -56,6 +56,11 @@ enum Command {
         /// not caught up (exit code 4). 1 to 3600, default 120.
         #[arg(long, requires = "until_caught_up", value_parser = clap::value_parser!(u64).range(1..=3600))]
         max_run_s: Option<u64>,
+        /// Only answer queries, over the lake as it is: no source is read,
+        /// push requests answer 503 with when to come back, nothing is
+        /// committed or published.
+        #[arg(long, conflicts_with = "until_caught_up")]
+        query_only: bool,
     },
     /// Installs change capture and registers the databases. `serve` takes
     /// their initial snapshot.
@@ -233,9 +238,11 @@ fn main() -> ExitCode {
             config,
             until_caught_up,
             max_run_s,
+            query_only,
         } => serve::serve(
             &config,
             until_caught_up.then(|| Duration::from_secs(max_run_s.unwrap_or(120))),
+            query_only,
         ),
         Command::Install { config, source, db } => {
             commands::install(&config, source.as_deref(), db.as_deref())

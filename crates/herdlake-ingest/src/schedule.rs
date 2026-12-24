@@ -265,6 +265,9 @@ pub struct SourceStats {
     pub dbs: BTreeMap<String, DbStats>,
     /// Discoveries that completed.
     pub discoveries: u64,
+    /// The databases are listed since the scheduling loop last (re)started:
+    /// `dbs` is the source's full set.
+    pub listed: bool,
     /// The last discovery failure; cleared by a successful one.
     pub discover_error: Option<String>,
     /// The last failed registry write.
@@ -280,6 +283,16 @@ pub struct SourceStats {
     pub fallback: bool,
     /// Times the scheduling loop panicked and was started again.
     pub restarts: u64,
+}
+
+impl SourceStats {
+    /// After a panic of the scheduling loop: the next run lists the
+    /// databases again; until then the dead run's entries would be stale.
+    pub fn forget_after_panic(&mut self) {
+        self.restarts += 1;
+        self.dbs.clear();
+        self.listed = false;
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -942,13 +955,7 @@ impl SourceRunner {
             if started.elapsed() >= RESTART_MAX {
                 delay = RESTART_FIRST;
             }
-            {
-                // The next run discovers the databases again; until then
-                // the dead run's per-database entries would be stale.
-                let mut s = ctx.stats();
-                s.stats.restarts += 1;
-                s.stats.dbs.clear();
-            }
+            ctx.stats().stats.forget_after_panic();
             tracing::error!(
                 source = %ctx.source,
                 restart_in_s = delay.as_secs(),
@@ -1238,6 +1245,7 @@ async fn run_loop(
                         let period = ctx.pacer.effective_period(active, ctx.budget_per_s());
                         let mut s = ctx.stats();
                         s.stats.discoveries += 1;
+                        s.stats.listed = true;
                         s.stats.discover_error = None;
                         s.stats.effective_period = period;
                     }

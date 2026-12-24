@@ -677,6 +677,18 @@ impl LockGuard {
     }
 }
 
+/// Whether the lake on catalog `url` was created (its DuckLake catalog is
+/// there), on a connection of its own; see [`Registry::lake_exists`].
+pub fn lake_exists(url: &str) -> Result<bool> {
+    let mut client =
+        crate::pg::connect(url).map_err(|e| anyhow::anyhow!("connecting to the catalog: {e:#}"))?;
+    let rows = client.query_typed(
+        "SELECT to_regclass('public.ducklake_snapshot') IS NOT NULL",
+        &[],
+    )?;
+    Ok(rows.first().is_some_and(|r| r.get(0)))
+}
+
 /// Takes the single-writer lock of a workspace on a dedicated connection.
 /// Fails with [`LockHeld`] when another process holds it.
 pub fn lock(url: &str, workspace: &str) -> Result<LockGuard> {

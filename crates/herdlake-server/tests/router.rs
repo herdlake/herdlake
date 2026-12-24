@@ -52,6 +52,7 @@ fn setup(max_body_bytes: usize, retry_after: Duration) -> Setup {
         query: None,
         status: None,
         publish: None,
+        syncing_stopped: None,
     };
     Setup {
         router: router(state),
@@ -386,6 +387,7 @@ fn admin_router(report: Option<Value>, publish: Option<Option<bool>>) -> Router 
         query: None,
         status: report.map(|r| Arc::new(FixedStatus(r)) as Arc<dyn StatusService>),
         publish: publish.map(|p| Arc::new(FixedTrigger(p)) as Arc<dyn PublishTrigger>),
+        syncing_stopped: None,
     };
     router(state)
 }
@@ -549,4 +551,55 @@ async fn publish_now_answers_by_token_and_publisher() {
         assert_eq!(got.as_u16(), code, "{body}");
         assert!(body.contains(text), "{body}");
     }
+}
+
+#[tokio::test]
+async fn while_syncing_is_stopped_push_is_503_with_retry_at_and_publish_409() {
+    let mut s = setup(1 << 20, Duration::from_secs(2));
+    // The same router, rebuilt with syncing stopped for 6 h.
+    let state = ServerState {
+        endpoints: vec![PushEndpoint {
+            source: "app".to_owned(),
+            kind: SourceKind::Sqlite,
+            hub: s.hub.clone(),
+        }],
+        auth: Arc::new(StaticTokens::new(
+            Some(TOKEN.to_owned()),
+            None,
+            Some(ADMIN_TOKEN.to_owned()),
+        )),
+        load: Arc::new(|| (0, 100)),
+        max_body_bytes: 1 << 20,
+        retry_after: Duration::from_secs(1),
+        query: None,
+        status: Some(Arc::new(FixedStatus(json!({}))) as Arc<dyn StatusService>),
+        publish: Some(Arc::new(FixedTrigger(Some(true))) as Arc<dyn PublishTrigger>),
+        syncing_stopped: Some(Duration::from_secs(6 * 3600)),
+    };
+    s.router = router(state);
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64
+    };
+    let before = now();
+    let (status, v) = send(&s.router, &base()).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(v["error"], "syncing is stopped");
+    let at = v["retry_at_ms"].as_u64().unwrap();
+    let six_h = 6 * 3600 * 1000;
+    assert!(at >= before + six_h && at <= now() + six_h, "{v}");
+    assert!(s.hub.contacts().is_empty(), "the hub is never reached");
+    // A wrong token is still refused as such.
+    let (status, _, _) = call(&s.router, post(Some("wrong-token"), base().to_string())).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let req = Request::post("/v1/admin/publish")
+        .header(header::AUTHORIZATION, format!("Bearer {ADMIN_TOKEN}"))
+        .body(Body::empty())
+        .unwrap();
+    let (status, _, body) = call(&s.router, req).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("syncing is stopped"), "{body}");
 }

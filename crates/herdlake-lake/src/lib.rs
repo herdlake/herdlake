@@ -30,6 +30,7 @@ pub use open::{
 };
 pub use presence::DbRows;
 pub use registry::{
-    DbRow, LockGuard, LockHeld, PollTimes, Registry, Status, lock, publish_lock, rewrite_lock,
+    DbRow, LockGuard, LockHeld, PollTimes, Registry, Status, lake_exists, lock, publish_lock,
+    rewrite_lock,
 };
 pub use retype::{BUMP_REWRITES_SQL, RetypeReport};
