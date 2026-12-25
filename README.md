@@ -647,7 +647,7 @@ Without `[iceberg.s3]` and `[lake.s3]` the configuration is refused (`iceberg ne
 | `account_id` | none | D1. Required for polling; for push, gives the fallback together with `api_token`. |
 | `api_token` | none | D1, with `account_id`. |
 | `match` | none | D1 and sqlite: glob over database names. Required for polling; a pushing sqlite source with `path` takes `"*"`. |
-| `databases` | `[]` | libsql: `[{ name, url, token }]` (`token` optional). Required for polling; for push, the fallback. |
+| `databases` | `[]` | libsql: `[{ name, url, token }]` (`token` optional; a `libsql://` url is reached over HTTPS). Required for polling; for push, the fallback. |
 | `path` | none | sqlite: directory with one file per database. |
 | `discover_interval_s` | `60` | Seconds between two discoveries of the source's databases. |
 | `schema_check_interval_s` | `3600` | D1: seconds between full schema reads of a database. |

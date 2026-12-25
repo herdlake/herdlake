@@ -60,7 +60,7 @@ impl LibsqlClient {
         db: &DbRef,
         stmts: &[String],
     ) -> Result<Vec<Rows>, SourceError> {
-        let url = format!("{}/v2/pipeline", db.locator.trim_end_matches('/'));
+        let url = pipeline_url(&db.locator);
         let mut request = self.http.post(url).json(&pipeline(stmts));
         if let Some(token) = self.token(db) {
             request = request.bearer_auth(token);
@@ -107,6 +107,17 @@ pub(crate) fn retry_after(headers: &reqwest::header::HeaderMap) -> Duration {
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.trim().parse::<u64>().ok())
         .map_or(Duration::from_secs(1), Duration::from_secs)
+}
+
+/// Where a database takes batches. Turso shows `libsql://` addresses, which
+/// are HTTPS here; the locator itself stays as configured, because a changed
+/// one means another database.
+fn pipeline_url(locator: &str) -> String {
+    let base = locator.trim_end_matches('/');
+    match base.strip_prefix("libsql://") {
+        Some(host) => format!("https://{host}/v2/pipeline"),
+        None => format!("{base}/v2/pipeline"),
+    }
 }
 
 fn pipeline(stmts: &[String]) -> Value {
@@ -215,5 +226,25 @@ fn value(v: &Value) -> Result<SqlValue, SourceError> {
             "a query returned a blob; Herdlake queries return encoded text".to_owned(),
         )),
         _ => Err(bad("unknown type")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pipeline_url;
+
+    #[test]
+    fn libsql_addresses_are_reached_over_https() {
+        for (locator, url) in [
+            ("libsql://a.turso.io", "https://a.turso.io/v2/pipeline"),
+            ("libsql://a.turso.io/", "https://a.turso.io/v2/pipeline"),
+            ("https://a.turso.io", "https://a.turso.io/v2/pipeline"),
+            (
+                "http://127.0.0.1:8080/",
+                "http://127.0.0.1:8080/v2/pipeline",
+            ),
+        ] {
+            assert_eq!(pipeline_url(locator), url);
+        }
     }
 }

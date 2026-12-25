@@ -17,8 +17,9 @@ use herdlake_testkit::env_var;
 
 fn setup() -> (Client, DbRef) {
     let url = env_var("TURSO_URL").expect("TURSO_URL is not set");
-    let url = match url.strip_prefix("libsql://") {
-        Some(rest) => format!("https://{rest}"),
+    // As Turso shows it.
+    let url = match url.strip_prefix("https://") {
+        Some(rest) => format!("libsql://{rest}"),
         None => url,
     };
     let database = LibsqlDatabase {
