@@ -9,7 +9,9 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use herdlake_core::config::SourceKind;
 use herdlake_ingest::PushEndpoint;
-use herdlake_server::{Auth, PublishTrigger, ServerState, StaticTokens, StatusService, router};
+use herdlake_server::{
+    Auth, DbsQuery, PublishTrigger, ServerState, StaticTokens, StatusService, router,
+};
 use herdlake_sources::push::{PushHub, PushSettings, Signal, TurnReport};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -367,6 +369,44 @@ impl StatusService for FixedStatus {
     fn metrics(&self) -> String {
         "# TYPE herdlake_buffer_bytes gauge\nherdlake_buffer_bytes 0\n".to_owned()
     }
+
+    fn dbs(&self, query: &DbsQuery) -> Result<Value, String> {
+        if query.q == "down" {
+            return Err("the registry cannot be reached".to_owned());
+        }
+        Ok(
+            json!({ "status": query.status, "q": query.q, "offset": query.offset, "limit": query.limit }),
+        )
+    }
+}
+
+#[tokio::test]
+async fn databases_are_listed_with_the_admin_token() {
+    let r = status_router(Some(json!({})));
+    for auth in [None, Some(format!("Bearer {QUERY_TOKEN}"))] {
+        let (status, _, _) = call(&r, get("/v1/dbs", auth)).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    let admin = || Some(format!("Bearer {ADMIN_TOKEN}"));
+    let (status, _, text) = call(
+        &r,
+        get("/v1/dbs?status=problem&q=a%20b&offset=50&limit=10", admin()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let v: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        v,
+        json!({ "status": "problem", "q": "a b", "offset": 50, "limit": 10 })
+    );
+    let (status, _, _) = call(&r, get("/v1/dbs", admin())).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, _) = call(&r, get("/v1/dbs?offset=x", admin())).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _, text) = call(&r, get("/v1/dbs?q=down", admin())).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{text}");
+    let (status, _, _) = call(&status_router(None), get("/v1/dbs", admin())).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 fn status_router(report: Option<Value>) -> Router {

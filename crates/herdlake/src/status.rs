@@ -18,7 +18,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use herdlake_core::config::{Config, Mode, SourceKind};
 use herdlake_ingest::{IngestProbe, SourceStats};
 use herdlake_lake::{DbRow, Registry, Status};
-use herdlake_server::StatusService;
+use herdlake_server::{DbsQuery, StatusService};
 use serde::Serialize;
 
 use crate::publish::{PublishStats, PublishStatsReader};
@@ -784,6 +784,99 @@ impl StatusService for LiveStatus {
     fn metrics(&self) -> String {
         self.render_metrics()
     }
+
+    fn dbs(&self, query: &DbsQuery) -> Result<serde_json::Value, String> {
+        let page = db_page(self.registry.rows()?, query);
+        serde_json::to_value(page).map_err(|_| "listing the databases failed".to_owned())
+    }
+}
+
+/// Databases on a page of `/v1/dbs`: the default and the most.
+const DBS_PAGE: usize = 50;
+const DBS_PAGE_MAX: usize = 500;
+
+/// A page of `/v1/dbs`.
+#[derive(Debug, Clone, Serialize)]
+pub struct DbPage {
+    /// The databases that match, on every page.
+    pub total: u64,
+    pub offset: usize,
+    pub limit: usize,
+    pub items: Vec<DbItem>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DbItem {
+    pub source: String,
+    pub db: String,
+    pub tenant: String,
+    pub status: &'static str,
+    pub installed: bool,
+    pub error: Option<String>,
+    pub error_count: i32,
+    pub warning: Option<String>,
+    pub last_poll_at: Option<String>,
+    pub last_change_at: Option<String>,
+    pub deleted_at: Option<String>,
+}
+
+/// Whether the database needs a look: failing, warned about, or not
+/// installed (one still waiting for its first turn is not a problem).
+fn is_problem(row: &DbRow) -> bool {
+    match row.status {
+        Status::Deleted | Status::Purging => false,
+        Status::Error | Status::NotInstalled => true,
+        Status::Pending => row.error.is_some() || row.warning.is_some(),
+        Status::Snapshotting | Status::Live => {
+            !row.installed || row.error.is_some() || row.warning.is_some()
+        }
+    }
+}
+
+/// The rows `query` asks for, in the order given.
+fn db_page(rows: Vec<DbRow>, query: &DbsQuery) -> DbPage {
+    let needle = query.q.trim().to_lowercase();
+    let limit = match query.limit {
+        0 => DBS_PAGE,
+        n => n.min(DBS_PAGE_MAX),
+    };
+    let mut total = 0;
+    let mut items = Vec::new();
+    for row in rows {
+        let wanted = match query.status.as_str() {
+            "" => true,
+            "problem" => is_problem(&row),
+            s => row.status.as_str() == s,
+        };
+        let named = needle.is_empty()
+            || row.db.to_lowercase().contains(&needle)
+            || row.tenant.to_lowercase().contains(&needle);
+        if !wanted || !named {
+            continue;
+        }
+        if total >= query.offset && items.len() < limit {
+            items.push(DbItem {
+                source: row.source,
+                db: row.db,
+                tenant: row.tenant,
+                status: row.status.as_str(),
+                installed: row.installed,
+                error: row.error.as_deref().map(clip),
+                error_count: row.error_count,
+                warning: row.warning.as_deref().map(clip),
+                last_poll_at: row.last_poll_at.map(rfc3339),
+                last_change_at: row.last_change_at.map(rfc3339),
+                deleted_at: row.deleted_at.map(rfc3339),
+            });
+        }
+        total += 1;
+    }
+    DbPage {
+        total: total as u64,
+        offset: query.offset,
+        limit,
+        items,
+    }
 }
 
 /// Longest wait for a registry read; past it the report says the registry
@@ -1477,7 +1570,7 @@ fn render_live(report: &serde_json::Value) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Listed, Problems, classify, label_value, percentile, sample};
+    use super::{DbsQuery, Listed, Problems, classify, db_page, label_value, percentile, sample};
     use herdlake_lake::{DbRow, Status};
 
     fn row(db: &str, status: Status, installed: bool) -> DbRow {
@@ -1528,6 +1621,50 @@ mod tests {
         assert_eq!(p.not_installed.total, 153);
         assert_eq!(p.not_installed.items.len(), 100);
         assert_eq!(names(&p.deleted), ["gone"]);
+    }
+
+    #[test]
+    fn databases_are_filtered_and_paged() {
+        let mut warned = row("warned", Status::Live, true);
+        warned.warning = Some("slow".to_owned());
+        warned.tenant = "Acme".to_owned();
+        let mut rows = vec![
+            row("failing", Status::Error, true),
+            row("gone", Status::Deleted, false),
+            row("new", Status::Pending, false),
+            row("never", Status::NotInstalled, false),
+            row("uninstalled", Status::Live, false),
+            warned,
+        ];
+        rows.extend((0..700).map(|i| row(&format!("db{i:03}"), Status::Live, true)));
+        let page = |status: &str, q: &str, offset, limit| {
+            let p = db_page(
+                rows.clone(),
+                &DbsQuery {
+                    status: status.to_owned(),
+                    q: q.to_owned(),
+                    offset,
+                    limit,
+                },
+            );
+            let names: Vec<String> = p.items.into_iter().map(|i| i.db).collect();
+            (p.total, names)
+        };
+        assert_eq!(
+            page("problem", "", 0, 0),
+            (
+                4,
+                ["failing", "never", "uninstalled", "warned"]
+                    .map(String::from)
+                    .to_vec()
+            )
+        );
+        assert_eq!(page("pending", "", 0, 0), (1, vec!["new".to_owned()]));
+        assert_eq!(page("", "aCm", 0, 0), (1, vec!["warned".to_owned()]));
+        assert_eq!(page("", "db", 699, 10), (700, vec!["db699".to_owned()]));
+        assert_eq!(page("live", "db", 700, 10), (700, vec![]));
+        assert_eq!(page("", "", 0, 0).1.len(), 50);
+        assert_eq!(page("", "", 0, 9999).1.len(), 500);
     }
 
     #[test]

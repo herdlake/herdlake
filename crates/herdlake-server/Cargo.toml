@@ -13,6 +13,7 @@ herdlake-core = { path = "../herdlake-core" }
 herdlake-ingest = { path = "../herdlake-ingest" }
 herdlake-query = { path = "../herdlake-query" }
 herdlake-sources = { path = "../herdlake-sources" }
+serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["net", "rt"] }
 tracing.workspace = true

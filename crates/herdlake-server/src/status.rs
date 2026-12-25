@@ -3,7 +3,8 @@
 //! (Prometheus text format). All three need the admin token, as a bearer
 //! token or as the password of HTTP Basic authentication (any user name),
 //! so a browser can open the page. Without a [`StatusService`] (no admin
-//! token configured) they answer 404.
+//! token configured) they answer 404. `GET /v1/dbs` lists the databases a
+//! page at a time, under the same token.
 //!
 //! The report is built by the entry program; this module only renders it.
 //! Every text of the report is escaped in the page: database, table and
@@ -14,10 +15,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::ServerState;
@@ -29,6 +31,23 @@ pub trait StatusService: Send + Sync {
     fn report(&self) -> Value;
     /// The metrics in the Prometheus text format; blocks.
     fn metrics(&self) -> String;
+    /// One page of the databases as JSON, or why the registry could not be
+    /// read (without connection details); blocks.
+    fn dbs(&self, query: &DbsQuery) -> Result<Value, String>;
+}
+
+/// Which databases `GET /v1/dbs` lists.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct DbsQuery {
+    /// A status such as `live`, or `problem`: failing, warned about or not
+    /// installed. Empty for all.
+    pub status: String,
+    /// Part of the database or tenant name, in any case.
+    pub q: String,
+    pub offset: usize,
+    /// Databases per page; 0 for the default.
+    pub limit: usize,
 }
 
 /// Longest wait for a report or the metrics; the service bounds its own
@@ -129,6 +148,44 @@ pub(crate) async fn status_json(
     headers: HeaderMap,
 ) -> Response {
     serve(state, headers, Page::Json).await
+}
+
+/// `GET /v1/dbs`: the databases of every source, a page at a time.
+pub(crate) async fn dbs(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+    Query(query): Query<DbsQuery>,
+) -> Response {
+    let Some(service) = state.status.clone() else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "status is disabled" })),
+        )
+            .into_response();
+    };
+    if !presented(&headers).is_some_and(|t| state.auth.admin_allowed(&t)) {
+        return no_store(
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "error": "invalid admin token" })),
+            )
+                .into_response(),
+        );
+    }
+    let read = tokio::task::spawn_blocking(move || service.dbs(&query));
+    let (code, body) = match tokio::time::timeout(BUILD_TIMEOUT, read).await {
+        Ok(Ok(Ok(page))) => (StatusCode::OK, page),
+        Ok(Ok(Err(e))) => (StatusCode::SERVICE_UNAVAILABLE, json!({ "error": e })),
+        Ok(Err(_)) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "listing the databases failed" }),
+        ),
+        Err(_) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({ "error": "listing the databases took too long" }),
+        ),
+    };
+    no_store((code, Json(body)).into_response())
 }
 
 pub(crate) async fn status_html(

@@ -22,7 +22,7 @@ use herdlake_ingest::PushEndpoint;
 pub use auth::{Auth, StaticTokens};
 pub use publish::PublishTrigger;
 pub use query::{ARROW_STREAM, QueryService, TRUNCATED_HEADER};
-pub use status::{StatusService, escape, render_html};
+pub use status::{DbsQuery, StatusService, escape, render_html};
 
 /// What the routes need.
 #[derive(Clone)]
@@ -38,7 +38,7 @@ pub struct ServerState {
     /// Runs `/v1/query`; `None` when queries are off (no query token),
     /// which answers 404.
     pub query: Option<Arc<dyn QueryService>>,
-    /// Builds `/status`, `/v1/status` and `/metrics`; `None` when they
+    /// Builds `/status`, `/v1/status`, `/v1/dbs` and `/metrics`; `None` when they
     /// are off (no admin token), which answers 404.
     pub status: Option<Arc<dyn StatusService>>,
     /// Runs `/v1/admin/publish`; `None` without publishing, which answers
@@ -57,6 +57,7 @@ pub fn router(state: ServerState) -> Router {
         .route("/healthz", get(healthz))
         .route("/status", get(status::status_html))
         .route("/v1/status", get(status::status_json))
+        .route("/v1/dbs", get(status::dbs))
         .route("/metrics", get(status::metrics))
         .route("/v1/admin/publish", post(publish::publish_now))
         .with_state(Arc::new(state))

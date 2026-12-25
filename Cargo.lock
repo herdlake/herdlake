@@ -2017,6 +2017,7 @@ dependencies = [
  "herdlake-ingest",
  "herdlake-query",
  "herdlake-sources",
+ "serde",
  "serde_json",
  "tokio",
  "tower",

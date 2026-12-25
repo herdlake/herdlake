@@ -256,6 +256,21 @@ fn status_reports_what_the_operator_needs() {
     assert_eq!(q["running"], 0, "{q}");
     assert!(q["seconds_sum"].as_f64().unwrap() > 0.0, "{q}");
 
+    // The list of databases says the same, a page at a time.
+    let (code, text) = get(addr, "/v1/dbs?status=problem");
+    assert_eq!(code, 200, "{text}");
+    assert_no_secrets("/v1/dbs", &text, &lake);
+    let page: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(page["total"], 2, "{page}");
+    assert_eq!(page["items"][0]["db"], "db01", "{page}");
+    assert!(page["items"][0]["error"].is_string(), "{page}");
+    assert_eq!(page["items"][1]["db"], "db02", "{page}");
+    let (_, text) = get(addr, "/v1/dbs?q=DB00");
+    let page: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(page["total"], 1, "{page}");
+    assert_eq!(page["items"][0]["status"], "live", "{page}");
+    assert!(page["items"][0]["last_poll_at"].is_string(), "{page}");
+
     // The page shows the same, and nothing secret.
     let (code, html) = get(addr, "/status");
     assert_eq!(code, 200);
